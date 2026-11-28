@@ -77,7 +77,7 @@ graph TD
 
 ---
 
-## 🗄️ 3. Configuração dos Bancos de Dados no MySQL Workbench
+##  3. Configuração dos Bancos de Dados no MySQL Workbench
 
 Para criar os bancos independentes (`db_produtos`, `db_pedidos` e `db_query`) no MySQL Workbench:
 
@@ -89,7 +89,7 @@ Para criar os bancos independentes (`db_produtos`, `db_pedidos` e `db_query`) no
 
 ---
 
-## 🚀 4. Como Executar o Projeto
+##  4. Como Executar o Projeto
 
 ### Opção A: Execução Completa via Docker Compose (Recomendado)
 
