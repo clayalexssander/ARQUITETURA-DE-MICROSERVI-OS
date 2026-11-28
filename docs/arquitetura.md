@@ -5,146 +5,87 @@ Professor: **Prof. Me. André Luís Bordignon**.
 
 ---
 
-## 1. Visão Geral da Arquitetura
+## 1. Visão Geral da Arquitetura (CQRS + Store-and-Forward + Gamificação)
 
-O sistema é composto por **dois microserviços de backend autônomos** (`ms-produtos` e `ms-pedidos`) e uma aplicação **frontend única em React (Vite)**. Cada microserviço é independente, possui sua própria base de dados (Padrão *Database-per-Service*) e expõe sua própria API REST documentada via Swagger e Postman.
+O sistema evoluiu para uma arquitetura distribuída altamente resiliente composta pelos microserviços principais **`ms-produtos`** e **`ms-pedidos`**, pelo microserviço redundante de leitura **`ms-query`**, por **três bases MySQL independentes** (`db_produtos`, `db_pedidos` e o banco redundante `db_query`) e por uma aplicação **Frontend React (Vite)**.
 
 ```mermaid
 graph TD
     subgraph Frontend ["Camada de Apresentação"]
-        UI["Cliente Web (React + Vite)<br/>Porta: 3000 / 5173"]
+        UI["Cliente Web (React + Vite)<br/>Porta: 3000<br/>Cache Local + Auto-Sync + Ranking"]
     end
 
     subgraph Backend ["Camada de Microserviços (Node.js + Express)"]
-        MSP["Microserviço Produtos (ms-produtos)<br/>Porta: 3001"]
-        MSO["Microserviço Pedidos (ms-pedidos)<br/>Porta: 3002"]
+        MSP["ms-produtos (Porta 3001)<br/>Command + Replicação + Sync Worker"]
+        MSO["ms-pedidos (Porta 3002)<br/>Command + Snapshot + Ranking + Worker"]
+        MSQ["ms-query (Porta 3003)<br/>CQRS Query Redundante + Buffer Offline"]
     end
 
-    subgraph Database ["Camada de Persistência Distribuída (MySQL)"]
-        DBP[("Banco: db_produtos<br/>Porta: 3306")]
-        DBO[("Banco: db_pedidos<br/>Porta: 3306")]
+    subgraph Database ["Persistência Distribuída (MySQL 8.0)"]
+        DBP[("db_produtos<br/>Tabela: produtos")]
+        DBO[("db_pedidos<br/>Tabela: pedidos")]
+        DBQ[("db_query (Redundante)<br/>produtos_query<br/>pedidos_query<br/>fila_sincronizacao")]
     end
 
-    %% Fluxos de Comunicação
-    UI -->|"1. GET /produtos<br/>(Catálogo)"| MSP
-    UI -->|"3. POST /pedidos<br/>(Criação de Pedidos)"| MSO
-    UI -->|"4. GET /pedidos<br/>(Histórico)"| MSO
+    UI -->|"CRUD Produtos"| MSP
+    UI -->|"Pedidos & Ranking"| MSO
+    UI -.->|"Fallback Leitura / Fila Offline"| MSQ
 
-    MSO -->|"2. GET /produtos/:id<br/>(Validação Síncrona HTTP & Snapshot)"| MSP
-    MSO -.->|"2.1 PATCH /produtos/:id/estoque<br/>(Abatimento de estoque)"| MSP
+    MSO -->|"Validação Síncrona & Estoque"| MSP
+    MSP -->|"Escrita Principal"| DBP
+    MSO -->|"Escrita Principal"| DBO
 
-    MSP -->|"Persistência CRUD"| DBP
-    MSO -->|"Persistência Pedidos"| DBO
-
-    classDef frontend fill:#3b82f6,stroke:#1d4ed8,stroke-width:2px,color:#fff;
-    classDef service fill:#10b981,stroke:#047857,stroke-width:2px,color:#fff;
-    classDef database fill:#f59e0b,stroke:#b45309,stroke-width:2px,color:#fff;
-
-    class UI frontend;
-    class MSP,MSO service;
-    class DBP,DBO database;
+    MSP -->|"Projeção CQRS & Drain Fila"| DBQ
+    MSO -->|"Projeção CQRS & Drain Fila"| DBQ
+    MSQ -->|"Leitura & Buffer Offline"| DBQ
 ```
 
 ---
 
-## 2. Componentes da Arquitetura
+## 2. Estratégia de Resiliência (Leitura Redundante CQRS)
 
-### 2.1. Microserviço 1: Produtos (`ms-produtos`)
-- **Responsabilidade**: Gerenciamento do catálogo de produtos disponíveis e controle de inventário.
-- **Porta padrão**: `3001`
-- **Banco de Dados**: `db_produtos` (MySQL)
-- **Tabela**: `produtos`
-  - `id`: Identificador numérico único (Auto-Increment)
-  - `nome`: Nome comercial do item (VARCHAR(255))
-  - `preco`: Preço unitário atual (DECIMAL(10,2))
-  - `descricao`: Detalhes e especificações (TEXT)
-  - `estoque`: Quantidade de unidades disponíveis (INT)
-- **Endpoints Principais**:
-  - `POST /produtos`: Criação de novo produto no catálogo.
-  - `GET /produtos`: Listagem geral de produtos.
-  - `GET /produtos/:id`: Detalhes de um produto específico (usado tanto pelo Frontend quanto pelo `ms-pedidos`).
-  - `PUT /produtos/:id`: Atualização cadastral.
-  - `PATCH /produtos/:id/estoque`: Ajuste atômico de estoque.
-  - `DELETE /produtos/:id`: Remoção de produto.
+Para atender ao requisito de manter produtos e pedidos listados mesmo quando seus respectivos microserviços caem:
 
-### 2.2. Microserviço 2: Pedidos (`ms-pedidos`)
-- **Responsabilidade**: Gerenciamento do ciclo de vida das compras dos clientes, orquestrando a validação e aplicando o **Snapshot Pattern**.
-- **Porta padrão**: `3002`
-- **Banco de Dados**: `db_pedidos` (MySQL)
-- **Tabela**: `pedidos`
-  - `id`: Identificador numérico do pedido (Auto-Increment)
-  - `produtoId`: Referência ao ID do produto originário
-  - `nomeProduto`: **Snapshot** do nome do produto no instante da compra
-  - `precoUnitario`: **Snapshot** do preço praticado no instante da compra
-  - `quantidade`: Quantidade de itens adquiridos (INT)
-  - `valorTotal`: Total consolidado da operação (DECIMAL(10,2))
-  - `dataPedido`: Timestamp de emissão gerado automaticamente
-  - `status`: Situação do pedido (`REALIZADO`, `CANCELADO`)
-- **Endpoints Principais**:
-  - `POST /pedidos`: Criação de novo pedido.
-  - `GET /pedidos`: Histórico de todos os pedidos realizados.
-  - `GET /pedidos/:id`: Detalhes de um pedido específico.
-  - `PATCH /pedidos/:id/cancelar`: Cancelamento de pedido.
-
-### 2.3. Frontend (`frontend`)
-- **Tecnologia**: React 18 + Vite + Axios.
-- **Porta padrão**: `3000` (ou `5173`)
-- **Comportamento & Resiliência**:
-  - Catálogo interativo com status em tempo real de estoque.
-  - Formulário para submissão imediata de pedidos com validação de campos.
-  - Modal para cadastro dinâmico de novos produtos.
-  - Histórico de pedidos com cálculo e datas formatadas (padrão pt-BR).
-  - Alertas amigáveis e tratamento de falhas: se algum microserviço estiver indisponível, a tela não quebra e o usuário é informado de forma transparente.
+1. **Projeção Redundante (`db_query`)**:
+   - Sempre que `ms-produtos` cria, altera, ajusta estoque ou remove um item em `db_produtos`, ele replica o estado atualizado para `db_query.produtos_query`.
+   - Sempre que `ms-pedidos` cria ou cancela um pedido em `db_pedidos`, ele replica o registro para `db_query.pedidos_query`.
+   - Na inicialização de cada microserviço, uma sincronização completa garante que `db_query` reflita fielmente os bancos principais.
+2. **Cadeia de Fallback Multi-Camada no Frontend**:
+   - **Produtos**: `ms-produtos (3001)` → `ms-query (3003/query/produtos)` → `ms-pedidos (3002/query/produtos)` → `localStorage`.
+   - **Pedidos**: `ms-pedidos (3002)` → `ms-query (3003/query/pedidos)` → `ms-produtos (3001/query/pedidos)` → `localStorage`.
+   - **Ranking Gamificado**: `ms-pedidos (3002/pedidos/ranking)` → `ms-query (3003/query/ranking)` → `ms-produtos (3001/query/ranking)` → cálculo local.
 
 ---
 
-## 3. Padrão de Modelagem: Snapshot Pattern
+## 3. Escrita Offline e Sincronização Automática (Store-and-Forward)
 
-Em uma arquitetura de microserviços de comércio eletrônico, o preço e a descrição de um produto sofrem alterações ao longo do tempo. 
+Para preservar dados inseridos enquanto um serviço está fora do ar e gravá-los automaticamente quando retornar:
 
-Se o pedido armazenasse apenas a chave estrangeira `produtoId` e buscasse o valor dinamicamente, compras realizadas no passado teriam seus valores históricos alterados caso o lojista reajustasse o preço no catálogo.
-
-Para garantir **imutabilidade e resiliência financeira**, o `ms-pedidos` implementa o **Snapshot Pattern**:
-1. Ao receber a solicitação `POST /pedidos`, o `ms-pedidos` consulta síncronamente via HTTP o `ms-produtos`.
-2. Se o produto não existir, retorna `404 Not Found`.
-3. Se o estoque for inferior à quantidade solicitada, retorna `400 Bad Request`.
-4. Uma vez validado, copia os valores atuais (`nomeProduto` e `precoUnitario`) para dentro da tabela de pedidos e calcula `valorTotal = precoUnitario * quantidade`.
-5. Qualquer alteração futura no produto não afeta os pedidos previamente finalizados.
-
----
-
-## 4. Comunicação Service-to-Service
-
-A comunicação entre `ms-pedidos` e `ms-produtos` ocorre de forma síncrona via protocolo **HTTP/REST** utilizando **Axios**:
-
-```
-[Cliente React] ──── 1. POST /pedidos ────► [ms-pedidos]
-                                                 │
-                                                 │ 2. GET /produtos/:id (HTTP Síncrono)
-                                                 ▼
-                                           [ms-produtos]
-                                                 │
-                                                 │ 3. Retorna { id, nome, preco, estoque }
-                                                 ▼
-                                           [ms-pedidos]
-                                           (Valida estoque e calcula snapshot)
-                                                 │
-                                                 │ 4. PATCH /produtos/:id/estoque
-                                                 ▼
-                                           [ms-produtos]
-                                                 │
-                                                 │ 5. Grava pedido em db_pedidos
-                                                 ▼
-[Cliente React] ◄─── 6. Retorna 201 Pedido ──────┴
-```
+1. **Cadastro de Produto com `ms-produtos` offline**:
+   - A operação é gravada em `db_query.fila_sincronizacao` (`destino = 'ms-produtos'`, `tipoOperacao = 'CRIAR_PRODUTO'`, `status = 'PENDENTE'`) via `ms-query` ou `ms-pedidos` (ou `localStorage` em queda total).
+   - Ao retornar ao ar, o worker do `ms-produtos` lê a fila automaticamente (na inicialização e a cada 4s), persiste o produto em `db_produtos`, atualiza `db_query.produtos_query` e marca o registro como `SINCRONIZADO`.
+2. **Criação de Pedido com `ms-pedidos` offline**:
+   - A operação é armazenada em `db_query.fila_sincronizacao` (`destino = 'ms-pedidos'`, `tipoOperacao = 'CRIAR_PEDIDO'`) com snapshot prévio para exibição imediata.
+   - Quando `ms-pedidos` retorna, seu worker drena a fila, valida produto/estoque, persiste o pedido em `db_pedidos` e replica em `db_query.pedidos_query`.
+3. **Criação de Pedido com `ms-produtos` offline e `ms-pedidos` online**:
+   - O `ms-pedidos` realiza fallback para `db_query.produtos_query` para validar existência/estoque e capturar o snapshot.
+   - O pedido é gravado em `db_pedidos` com status `PENDENTE_SYNC` e o estoque é ajustado tentativamente na projeção `db_query`.
+   - Quando `ms-produtos` volta ao ar, o worker de reconciliação do `ms-pedidos` executa o abate real em `ms-produtos` e promove o status do pedido para `REALIZADO`.
+4. **Idempotência**:
+   - Todas as operações offline carregam um identificador único `syncId` (`X-Sync-Id`), impedindo duplicações na gravação.
 
 ---
 
-## 5. Mapeamento de Portas e Serviços
+## 4. Nova Funcionalidade Gamificada (Arena de Produtos & Conquistas)
 
-| Serviço | Porta Local | Banco de Dados | Swagger Docs |
-| :--- | :--- | :--- | :--- |
-| **ms-produtos** | `3001` | MySQL (`db_produtos`) | `http://localhost:3001/api-docs` |
-| **ms-pedidos** | `3002` | MySQL (`db_pedidos`) | `http://localhost:3002/api-docs` |
-| **frontend** | `3000` (ou `5173`) | N/A | Interface Web Interativa |
-| **mysql** | `3306` | Multi-Database (`db_produtos`, `db_pedidos`) | N/A |
+- **Endpoint dedicado**: `GET /pedidos/ranking` (com fallback `GET /query/ranking`).
+- **Cálculo de XP por Produto**: `XP = (Unidades Vendidas × 100) + (Total de Pedidos × 50)`.
+- **Patentes**: Bronze (`< 250 XP`), Prata (`250+ XP`), Ouro (`500+ XP`), Lendário (`1000+ XP`).
+- **Nível da Loja**: Evolui do Nível 1 (*Startup de Garagem*) ao Nível 5 (*Unicórnio Microserviços*) somando o XP dos produtos ao bônus das conquistas.
+- **Conquistas Desbloqueáveis**:
+  - *Primeira Venda* (+100 XP)
+  - *Combo Master* (+150 XP — pedido com 3+ unidades)
+  - *Grande Negócio* (+250 XP — R$ 5.000+ em vendas)
+  - *Catálogo Diverso* (+200 XP — 3+ produtos distintos vendidos)
+  - *Mestre da Resiliência* (+300 XP — sincronizar ao menos 1 operação criada offline!)
+  - *Top Seller 10+* (+350 XP — 10+ unidades vendidas)

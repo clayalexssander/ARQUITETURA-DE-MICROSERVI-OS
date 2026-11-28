@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { X, PlusCircle, AlertCircle } from 'lucide-react';
+import { X, PlusCircle, AlertCircle, CloudOff } from 'lucide-react';
 import { createProduto } from '../services/api';
 
-export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
+export default function ModalNovoProduto({ isOpen, servicoOnline = true, onClose, onProdutoCriado }) {
   const [nome, setNome] = useState('');
   const [preco, setPreco] = useState('');
   const [descricao, setDescricao] = useState('');
@@ -16,7 +16,7 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
     e.preventDefault();
     setErro('');
 
-    if (!nome.trim() || !preco || !estoque) {
+    if (!nome.trim() || preco === '' || estoque === '') {
       setErro('Por favor, preencha nome, preço e quantidade em estoque.');
       return;
     }
@@ -28,19 +28,18 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
 
     try {
       setCarregando(true);
-      await createProduto({
+      const res = await createProduto({
         nome: nome.trim(),
         preco: parseFloat(preco),
         descricao: descricao.trim(),
         estoque: parseInt(estoque, 10)
       });
 
-      // Limpar formulário e fechar
       setNome('');
       setPreco('');
       setDescricao('');
       setEstoque('');
-      onProdutoCriado();
+      onProdutoCriado(res);
       onClose();
     } catch (err) {
       const msg = err.response?.data?.mensagem || err.message || 'Falha ao cadastrar produto.';
@@ -65,6 +64,15 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
 
         <form onSubmit={handleSubmit}>
           <div className="modal-body">
+            {!servicoOnline && (
+              <div className="alert alert-warning" style={{ fontSize: '0.82rem' }}>
+                <CloudOff size={18} />
+                <div>
+                  <strong>Modo Offline (Store-and-Forward):</strong> O <code>ms-produtos</code> está fora do ar. Este cadastro será armazenado na fila de contingência e salvo automaticamente no banco <code>db_produtos</code> assim que o serviço voltar!
+                </div>
+              </div>
+            )}
+
             {erro && (
               <div className="alert alert-danger">
                 <AlertCircle size={18} />
@@ -74,10 +82,10 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
 
             <div className="form-group">
               <label className="form-label">Nome do Produto *</label>
-              <input 
-                type="text" 
-                className="form-input" 
-                placeholder="Ex: Teclado Mecânico RGB" 
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Ex: Teclado Mecânico RGB"
                 value={nome}
                 onChange={(e) => setNome(e.target.value)}
                 required
@@ -87,12 +95,12 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
             <div className="grid-2" style={{ gap: '1rem' }}>
               <div className="form-group">
                 <label className="form-label">Preço Unitário (R$) *</label>
-                <input 
-                  type="number" 
-                  step="0.01" 
+                <input
+                  type="number"
+                  step="0.01"
                   min="0"
-                  className="form-input" 
-                  placeholder="0.00" 
+                  className="form-input"
+                  placeholder="0.00"
                   value={preco}
                   onChange={(e) => setPreco(e.target.value)}
                   required
@@ -101,11 +109,11 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
 
               <div className="form-group">
                 <label className="form-label">Estoque Inicial *</label>
-                <input 
-                  type="number" 
+                <input
+                  type="number"
                   min="0"
-                  className="form-input" 
-                  placeholder="10" 
+                  className="form-input"
+                  placeholder="10"
                   value={estoque}
                   onChange={(e) => setEstoque(e.target.value)}
                   required
@@ -115,9 +123,9 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
 
             <div className="form-group">
               <label className="form-label">Descrição</label>
-              <textarea 
-                className="form-textarea" 
-                rows="3" 
+              <textarea
+                className="form-textarea"
+                rows="3"
                 placeholder="Breve descrição sobre as características do item"
                 value={descricao}
                 onChange={(e) => setDescricao(e.target.value)}
@@ -130,7 +138,11 @@ export default function ModalNovoProduto({ isOpen, onClose, onProdutoCriado }) {
               Cancelar
             </button>
             <button type="submit" className="btn btn-primary" disabled={carregando}>
-              {carregando ? 'Salvando...' : 'Salvar Produto'}
+              {carregando
+                ? 'Salvando...'
+                : servicoOnline
+                  ? 'Salvar Produto'
+                  : 'Armazenar na Fila Offline'}
             </button>
           </div>
         </form>
