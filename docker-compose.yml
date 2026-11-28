@@ -1,6 +1,6 @@
 services:
   # -------------------------------------------------------------------
-  # Banco de Dados MySQL (com persistência e auto-inicialização)
+  # Banco de Dados MySQL (db_produtos, db_pedidos e db_query redundante)
   # -------------------------------------------------------------------
   mysql:
     image: mysql:8.0
@@ -20,7 +20,7 @@ services:
       - dsw3-network
 
   # -------------------------------------------------------------------
-  # Microserviço 1: ms-produtos (Porta 3001)
+  # Microserviço 1: ms-produtos (Porta 3001 - Escrita + Sync CQRS)
   # -------------------------------------------------------------------
   ms-produtos:
     build:
@@ -37,6 +37,7 @@ services:
       DB_USER: root
       DB_PASS: root
       DB_NAME: db_produtos
+      DB_QUERY_NAME: db_query
     depends_on:
       mysql:
         condition: service_healthy
@@ -44,7 +45,7 @@ services:
       - dsw3-network
 
   # -------------------------------------------------------------------
-  # Microserviço 2: ms-pedidos (Porta 3002)
+  # Microserviço 2: ms-pedidos (Porta 3002 - Escrita + Sync + Ranking)
   # -------------------------------------------------------------------
   ms-pedidos:
     build:
@@ -61,12 +62,35 @@ services:
       DB_USER: root
       DB_PASS: root
       DB_NAME: db_pedidos
+      DB_QUERY_NAME: db_query
       MS_PRODUTOS_URL: http://ms-produtos:3001
     depends_on:
       mysql:
         condition: service_healthy
-      ms-produtos:
-        condition: service_started
+    networks:
+      - dsw3-network
+
+  # -------------------------------------------------------------------
+  # Microserviço 3 (CQRS): ms-query (Porta 3003 - Banco Redundante & Fila)
+  # -------------------------------------------------------------------
+  ms-query:
+    build:
+      context: ./ms-query
+      dockerfile: Dockerfile
+    container_name: dsw3-ms-query
+    restart: always
+    ports:
+      - "3003:3003"
+    environment:
+      PORT: 3003
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASS: root
+      DB_QUERY_NAME: db_query
+    depends_on:
+      mysql:
+        condition: service_healthy
     networks:
       - dsw3-network
 
@@ -84,9 +108,11 @@ services:
     environment:
       VITE_PRODUTOS_API: http://localhost:3001
       VITE_PEDIDOS_API: http://localhost:3002
+      VITE_QUERY_API: http://localhost:3003
     depends_on:
       - ms-produtos
       - ms-pedidos
+      - ms-query
     networks:
       - dsw3-network
 

@@ -42,7 +42,7 @@ const Pedido = sequelize.define('Pedido', {
     defaultValue: DataTypes.NOW
   },
   status: {
-    type: DataTypes.ENUM('REALIZADO', 'CANCELADO'),
+    type: DataTypes.ENUM('REALIZADO', 'CANCELADO', 'PENDENTE_SYNC'),
     allowNull: false,
     defaultValue: 'REALIZADO'
   }

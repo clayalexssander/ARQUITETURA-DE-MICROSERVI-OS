@@ -10,11 +10,13 @@ CREATE TABLE IF NOT EXISTS `pedidos` (
   `quantidade` INT NOT NULL,
   `valorTotal` DECIMAL(10, 2) NOT NULL,
   `dataPedido` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `status` ENUM('REALIZADO', 'CANCELADO') NOT NULL DEFAULT 'REALIZADO',
+  `status` ENUM('REALIZADO', 'CANCELADO', 'PENDENTE_SYNC') NOT NULL DEFAULT 'REALIZADO',
   `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
 INSERT INTO `pedidos` (`produtoId`, `nomeProduto`, `precoUnitario`, `quantidade`, `valorTotal`, `status`) VALUES
 (1, 'Notebook Gamer Dell G15', 5299.90, 1, 5299.90, 'REALIZADO'),
+(2, 'Mouse Sem Fio Logitech MX Master 3S', 489.90, 2, 979.80, 'REALIZADO'),
+(3, 'Teclado Mecânico Keychron K2', 650.00, 3, 1950.00, 'REALIZADO'),
 (2, 'Mouse Sem Fio Logitech MX Master 3S', 489.90, 2, 979.80, 'REALIZADO');
